@@ -7,7 +7,7 @@ from plotly.subplots import make_subplots
 from datetime import datetime
 
 # ---------------------------------------------------------
-# 1. 페이지 설정 및 다크모드 커스텀 CSS (상단 잘림 방지 적용)
+# 1. 페이지 설정 및 반응형 다크모드 CSS (모바일 2x2 적용)
 # ---------------------------------------------------------
 st.set_page_config(
     page_title="투자 나침반 · 찐공포 & 거시 방어",
@@ -33,6 +33,18 @@ st.markdown("""
         border-radius: 10px;
         padding: 12px 14px;
     }
+    .grid-4 {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 10px;
+        margin-top: 14px;
+    }
+    @media (max-width: 768px) {
+        .grid-4 {
+            grid-template-columns: repeat(2, 1fr);
+            gap: 8px;
+        }
+    }
     .badge {
         display: inline-block;
         padding: 3px 10px;
@@ -49,7 +61,7 @@ st.markdown("""
     .b-gray { background: rgba(148,163,184,0.14); color: #94a3b8; border: 1px solid rgba(148,163,184,0.3); }
     .title-lg { font-size: 26px; font-weight: 800; margin: 0; }
     .price-xl { font-size: 36px; font-weight: 800; letter-spacing: -0.5px; }
-    .muted { color: #8b9bb4; font-size: 13px; }
+    .muted { color: #94a3b8; font-size: 13px; }
     .section-tag { color: #94a3b8; font-size: 12px; font-weight: 600; margin: 6px 0 4px 2px; }
     .warn-box {
         background: rgba(245,158,11,0.08);
@@ -175,13 +187,23 @@ def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
     d["LOW20"] = low.rolling(20).min()
     d["POS20"] = (close - d["LOW20"]) / (d["HIGH20"] - d["LOW20"]).replace(0, np.nan) * 100
 
-    d["PANIC_SIGNAL"] = (
+    raw_panic = (
         (d["PCT_B"] <= 2)
         & (d["STOCH_K"] <= 15)
         & (d["CCI"] <= -130)
         & (d["RSI"] <= 28)
         & (d["POS20"] <= 15)
     )
+    # 5봉 쿨다운 적용 (글자 겹침 방지)
+    filtered_panic = []
+    last_idx = -999
+    for i, flag in enumerate(raw_panic.values):
+        if flag and (i - last_idx) >= 5:
+            filtered_panic.append(True)
+            last_idx = i
+        else:
+            filtered_panic.append(False)
+    d["PANIC_SIGNAL"] = filtered_panic
     return d
 
 
@@ -247,7 +269,6 @@ with top_c3:
         st.cache_data.clear()
         st.rerun()
 
-# 미국 빠른 버튼
 st.markdown("<div class='section-tag'>🇺🇸 미국 핵심 종목</div>", unsafe_allow_html=True)
 us_tickers = ["GOOGL", "NVDA", "AAPL", "MSFT", "TSM", "LLY", "MA", "PLTR", "RKLB", "SPYM"]
 us_cols = st.columns(len(us_tickers))
@@ -256,7 +277,6 @@ for idx, qt in enumerate(us_tickers):
         st.session_state["ticker"] = qt
         st.rerun()
 
-# 한국 빠른 버튼
 st.markdown("<div class='section-tag'>🇰🇷 한국 주요 종목</div>", unsafe_allow_html=True)
 kr_tickers = [
     ("삼성전자", "005930.KS"),
@@ -364,7 +384,7 @@ else:
     rec_weight = "≤15%"
 
 # ---------------------------------------------------------
-# 5. 섹션 1: 3초 판단 & 종목 헤더
+# 5. 섹션 1: 3초 판단 & 종목 헤더 (모바일 2x2 반응형)
 # ---------------------------------------------------------
 stock_name = kr_name_map.get(symbol) or info.get("shortName") or symbol
 c_left, c_right = st.columns([1.25, 1])
@@ -388,7 +408,7 @@ with c_left:
             <span class="badge {'b-green' if macro_rec >= 2 else 'b-gray'}">회복 {macro_rec}/3</span>
             <span class="badge {'b-green' if above_100 else 'b-red'}">100일선 {dist_100:+.1f}%</span>
         </div>
-        <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-top:14px;">
+        <div class="grid-4">
             <div class="sub-card">
                 <div class="muted">1차 진입가</div>
                 <div style="font-size:18px; font-weight:700;">{fmt_p(entry1)}</div>
@@ -437,7 +457,7 @@ with c_right:
             </span>
         </div>
         <div class="muted" style="margin-top:2px;">전일 종가 {fmt_p(prev_price)}</div>
-        <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin-top:16px;">
+        <div class="grid-4">
             <div class="sub-card"><div class="muted">시가</div><b>{fmt_p(latest['Open'])}</b></div>
             <div class="sub-card"><div class="muted">고가</div><b>{fmt_p(latest['High'])}</b></div>
             <div class="sub-card"><div class="muted">저가</div><b>{fmt_p(latest['Low'])}</b></div>
@@ -452,7 +472,7 @@ with c_right:
     """, unsafe_allow_html=True)
 
 # ---------------------------------------------------------
-# 6. 섹션 2: 인터랙티브 캔들 + RSI 차트
+# 6. 섹션 2: 인터랙티브 캔들 + RSI 차트 (터치 고정 & 고대비)
 # ---------------------------------------------------------
 ctrl1, ctrl2, ctrl3, ctrl4 = st.columns([1.2, 1.2, 2.2, 1.2])
 with ctrl1:
@@ -489,7 +509,7 @@ fig = make_subplots(
     rows=2,
     cols=1,
     shared_xaxes=True,
-    vertical_spacing=0.06,
+    vertical_spacing=0.07,
     row_heights=[0.74, 0.26],
 )
 
@@ -510,14 +530,14 @@ fig.add_trace(
 
 if "볼린저" in overlays:
     fig.add_trace(
-        go.Scatter(x=view.index, y=view["BB_UPPER"], line=dict(color="rgba(148,163,184,0.35)", width=1), name="BB 상단"),
+        go.Scatter(x=view.index, y=view["BB_UPPER"], line=dict(color="rgba(148,163,184,0.45)", width=1), name="BB 상단"),
         row=1, col=1,
     )
     fig.add_trace(
         go.Scatter(
             x=view.index, y=view["BB_LOWER"],
-            line=dict(color="rgba(148,163,184,0.35)", width=1),
-            fill="tonexty", fillcolor="rgba(148,163,184,0.07)", name="BB 하단",
+            line=dict(color="rgba(148,163,184,0.45)", width=1),
+            fill="tonexty", fillcolor="rgba(148,163,184,0.08)", name="BB 하단",
         ),
         row=1, col=1,
     )
@@ -526,12 +546,34 @@ if "이동평균" in overlays:
     fig.add_trace(go.Scatter(x=view.index, y=view["MA5"], line=dict(color="#f59e0b", width=1.2), name="MA5"), row=1, col=1)
     fig.add_trace(go.Scatter(x=view.index, y=view["MA20"], line=dict(color="#22d3ee", width=1.4), name="MA20"), row=1, col=1)
     fig.add_trace(go.Scatter(x=view.index, y=view["MA60"], line=dict(color="#a855f7", width=1.5), name="MA60"), row=1, col=1)
-    fig.add_trace(go.Scatter(x=view.index, y=view["MA100"], line=dict(color="#cbd5e1", width=1.3, dash="dot"), name="MA100"), row=1, col=1)
+    fig.add_trace(go.Scatter(x=view.index, y=view["MA100"], line=dict(color="#f1f5f9", width=1.4, dash="dot"), name="MA100"), row=1, col=1)
 
+# 기준선 (글자 겹침 방지: 위치 분산 + 밝은 색 + 반투명 배경)
 if "기준선" in overlays and tf == "일봉":
-    fig.add_hline(y=breakout, line_dash="dash", line_color="#22d3ee", annotation_text=f"돌파 {fmt_p(breakout)}", row=1, col=1)
-    fig.add_hline(y=target1, line_dash="dash", line_color="#f59e0b", annotation_text=f"익절 {fmt_p(target1)}", row=1, col=1)
-    fig.add_hline(y=entry1, line_dash="dot", line_color="#10b981", annotation_text=f"지지 {fmt_p(entry1)}", row=1, col=1)
+    fig.add_hline(
+        y=breakout, line_dash="dash", line_color="#22d3ee",
+        annotation_text=f"돌파 {fmt_p(breakout)}",
+        annotation_position="top left",
+        annotation_font=dict(color="#38bdf8", size=11),
+        annotation_bgcolor="rgba(11,16,27,0.78)",
+        row=1, col=1,
+    )
+    fig.add_hline(
+        y=target1, line_dash="dash", line_color="#f59e0b",
+        annotation_text=f"익절 {fmt_p(target1)}",
+        annotation_position="bottom right",
+        annotation_font=dict(color="#fbbf24", size=11),
+        annotation_bgcolor="rgba(11,16,27,0.78)",
+        row=1, col=1,
+    )
+    fig.add_hline(
+        y=entry1, line_dash="dot", line_color="#10b981",
+        annotation_text=f"지지 {fmt_p(entry1)}",
+        annotation_position="top right",
+        annotation_font=dict(color="#34d399", size=11),
+        annotation_bgcolor="rgba(11,16,27,0.78)",
+        row=1, col=1,
+    )
 
 if "패닉신호" in overlays:
     sig_pts = view[view["PANIC_SIGNAL"]]
@@ -544,33 +586,50 @@ if "패닉신호" in overlays:
                 marker=dict(symbol="triangle-up", size=11, color="#10b981"),
                 text=["패닉"] * len(sig_pts),
                 textposition="bottom center",
-                textfont=dict(color="#34d399", size=10),
+                textfont=dict(color="#34d399", size=11),
                 name="매수(패닉)",
             ),
             row=1, col=1,
         )
 
 fig.add_trace(
-    go.Scatter(x=view.index, y=view["RSI"], line=dict(color="#f59e0b", width=1.5), name="RSI 14"),
+    go.Scatter(x=view.index, y=view["RSI"], line=dict(color="#fbbf24", width=1.6), name="RSI 14"),
     row=2, col=1,
 )
-fig.add_hline(y=70, line_dash="dash", line_color="rgba(239,68,68,0.6)", row=2, col=1)
-fig.add_hline(y=30, line_dash="dash", line_color="rgba(59,130,246,0.6)", row=2, col=1)
+fig.add_hline(y=70, line_dash="dash", line_color="rgba(248,113,113,0.7)", row=2, col=1)
+fig.add_hline(y=30, line_dash="dash", line_color="rgba(96,165,250,0.7)", row=2, col=1)
 
 fig.update_layout(
     template="plotly_dark",
     paper_bgcolor="#131b2b",
     plot_bgcolor="#0e1525",
+    font=dict(color="#e2e8f0", size=11),
     height=540,
-    margin=dict(l=12, r=12, t=24, b=12),
+    margin=dict(l=10, r=10, t=42, b=10),
     xaxis_rangeslider_visible=False,
-    legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="left", x=0),
+    dragmode=False,
+    legend=dict(
+        orientation="h",
+        yanchor="bottom",
+        y=1.02,
+        xanchor="left",
+        x=0,
+        font=dict(color="#e2e8f0", size=11),
+    ),
 )
+
+# 축 고정(모바일 스크롤 방해 제거) 및 밝은 눈금 색
+fig.update_xaxes(fixedrange=True, tickfont=dict(color="#cbd5e1"), gridcolor="rgba(148,163,184,0.12)")
+fig.update_yaxes(fixedrange=True, tickfont=dict(color="#cbd5e1"), gridcolor="rgba(148,163,184,0.12)")
 if use_log:
     fig.update_yaxes(type="log", row=1, col=1)
 fig.update_yaxes(range=[0, 100], row=2, col=1)
 
-st.plotly_chart(fig, use_container_width=True)
+st.plotly_chart(
+    fig,
+    use_container_width=True,
+    config={"displayModeBar": False, "scrollZoom": False},
+)
 
 # ---------------------------------------------------------
 # 7. 섹션 3: 매수·매도 찐공포 기준 & 주봉 20주선 필터
