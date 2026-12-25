@@ -7,7 +7,7 @@ from plotly.subplots import make_subplots
 from datetime import datetime
 
 # ---------------------------------------------------------
-# 1. 페이지 설정 및 다크모드 커스텀 CSS
+# 1. 페이지 설정 및 다크모드 커스텀 CSS (상단 잘림 방지 적용)
 # ---------------------------------------------------------
 st.set_page_config(
     page_title="투자 나침반 · 찐공포 & 거시 방어",
@@ -19,7 +19,7 @@ st.set_page_config(
 st.markdown("""
 <style>
     .stApp { background-color: #0b101b; color: #e6edf7; }
-    .block-container { padding-top: 1.5rem; padding-bottom: 3rem; max-width: 1180px; }
+    .block-container { padding-top: 3.8rem; padding-bottom: 3rem; max-width: 1180px; }
     .card {
         background-color: #131b2b;
         border: 1px solid #222f46;
@@ -50,6 +50,7 @@ st.markdown("""
     .title-lg { font-size: 26px; font-weight: 800; margin: 0; }
     .price-xl { font-size: 36px; font-weight: 800; letter-spacing: -0.5px; }
     .muted { color: #8b9bb4; font-size: 13px; }
+    .section-tag { color: #94a3b8; font-size: 12px; font-weight: 600; margin: 6px 0 4px 2px; }
     .warn-box {
         background: rgba(245,158,11,0.08);
         border-left: 4px solid #f59e0b;
@@ -64,6 +65,8 @@ st.markdown("""
         border: 1px solid #2b3b57;
         background-color: #162033;
         color: #e2e8f0;
+        font-size: 13px;
+        padding: 0.35rem 0.5rem;
     }
     .stButton > button:hover {
         border-color: #f59e0b;
@@ -108,13 +111,15 @@ def fetch_macro_data():
     for key, sym in symbols.items():
         try:
             hist = yf.Ticker(sym).history(period="1mo", interval="1d")
-            if hist is not None and len(hist) >= 2:
-                last = float(hist["Close"].iloc[-1])
-                prev = float(hist["Close"].iloc[-2])
-                chg_pct = (last / prev - 1) * 100 if prev else 0.0
-                result[key] = {"price": last, "chg_pct": chg_pct}
-            else:
-                result[key] = {"price": np.nan, "chg_pct": 0.0}
+            if hist is not None and not hist.empty:
+                closes = hist["Close"].dropna()
+                if len(closes) >= 2:
+                    last = float(closes.iloc[-1])
+                    prev = float(closes.iloc[-2])
+                    chg_pct = (last / prev - 1) * 100 if prev else 0.0
+                    result[key] = {"price": last, "chg_pct": chg_pct}
+                    continue
+            result[key] = {"price": np.nan, "chg_pct": 0.0}
         except Exception:
             result[key] = {"price": np.nan, "chg_pct": 0.0}
     return result
@@ -126,13 +131,11 @@ def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
     d = df.copy()
     close, high, low = d["Close"], d["High"], d["Low"]
 
-    # 이동평균선
     d["MA5"] = close.rolling(5).mean()
     d["MA20"] = close.rolling(20).mean()
     d["MA60"] = close.rolling(60).mean()
     d["MA100"] = close.rolling(100).mean()
 
-    # 볼린저 밴드 (20, 2) & %B
     std20 = close.rolling(20).std()
     d["BB_MID"] = d["MA20"]
     d["BB_UPPER"] = d["MA20"] + 2 * std20
@@ -140,19 +143,16 @@ def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
     bb_width = (d["BB_UPPER"] - d["BB_LOWER"]).replace(0, np.nan)
     d["PCT_B"] = (close - d["BB_LOWER"]) / bb_width * 100
 
-    # 스토캐스틱 %K (14, 3)
     low14 = low.rolling(14).min()
     high14 = high.rolling(14).max()
     fast_k = (close - low14) / (high14 - low14).replace(0, np.nan) * 100
     d["STOCH_K"] = fast_k.rolling(3).mean()
 
-    # CCI (20)
     tp = (high + low + close) / 3
     sma_tp = tp.rolling(20).mean()
     mad = tp.rolling(20).apply(lambda x: np.abs(x - x.mean()).mean(), raw=True)
     d["CCI"] = (tp - sma_tp) / (0.015 * mad.replace(0, np.nan))
 
-    # RSI (14, Wilder 방식)
     delta = close.diff()
     gain = delta.clip(lower=0)
     loss = -delta.clip(upper=0)
@@ -161,7 +161,6 @@ def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
     rs = avg_gain / avg_loss.replace(0, np.nan)
     d["RSI"] = 100 - (100 / (1 + rs))
 
-    # ATR (14)
     tr = pd.concat(
         [
             high - low,
@@ -172,12 +171,10 @@ def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
     ).max(axis=1)
     d["ATR"] = tr.ewm(alpha=1 / 14, min_periods=14, adjust=False).mean()
 
-    # 20봉 고점/저점 및 하위 15% 여부
     d["HIGH20"] = high.rolling(20).max()
     d["LOW20"] = low.rolling(20).min()
     d["POS20"] = (close - d["LOW20"]) / (d["HIGH20"] - d["LOW20"]).replace(0, np.nan) * 100
 
-    # 패닉 매수 시그널 (과거 차트 마커용)
     d["PANIC_SIGNAL"] = (
         (d["PCT_B"] <= 2)
         & (d["STOCH_K"] <= 15)
@@ -228,20 +225,20 @@ def evaluate_macro(macro: dict):
     return warnings, recoveries, vix, dxy, us10y, btc
 
 # ---------------------------------------------------------
-# 4. 상단 종목 선택 & 새로고침 바
+# 4. 상단 종목 선택 & 빠른 버튼 (미국 + 한국)
 # ---------------------------------------------------------
 if "ticker" not in st.session_state:
     st.session_state["ticker"] = "GOOGL"
 
-top_c1, top_c2, top_c3 = st.columns([3, 5, 2])
+top_c1, top_c2, top_c3 = st.columns([3.2, 4.8, 2])
 with top_c1:
-    st.markdown("### 🧭 투자 나침반 · 실시간")
+    st.markdown("<div style='font-size:24px; font-weight:800; padding-top:4px;'>🧭 투자 나침반 · 실시간</div>", unsafe_allow_html=True)
 with top_c2:
     ticker_input = st.text_input(
-        "티커 입력 (미국: GOOGL, NVDA / 한국: 005930.KS)",
+        "티커 입력",
         value=st.session_state["ticker"],
         label_visibility="collapsed",
-        placeholder="티커 입력 (예: GOOGL, NVDA, TSM, 005930.KS)",
+        placeholder="티커 입력 (예: GOOGL, NVDA, 005930.KS)",
     ).strip().upper()
     if ticker_input:
         st.session_state["ticker"] = ticker_input
@@ -250,18 +247,38 @@ with top_c3:
         st.cache_data.clear()
         st.rerun()
 
-# 빠른 관심종목 버튼
-quick_tickers = ["GOOGL", "NVDA", "AAPL", "MSFT", "TSM", "LLY", "MA", "PLTR", "RKLB", "SPYM"]
-q_cols = st.columns(len(quick_tickers))
-for idx, qt in enumerate(quick_tickers):
-    if q_cols[idx].button(qt, use_container_width=True):
+# 미국 빠른 버튼
+st.markdown("<div class='section-tag'>🇺🇸 미국 핵심 종목</div>", unsafe_allow_html=True)
+us_tickers = ["GOOGL", "NVDA", "AAPL", "MSFT", "TSM", "LLY", "MA", "PLTR", "RKLB", "SPYM"]
+us_cols = st.columns(len(us_tickers))
+for idx, qt in enumerate(us_tickers):
+    if us_cols[idx].button(qt, key=f"us_{qt}", use_container_width=True):
         st.session_state["ticker"] = qt
+        st.rerun()
+
+# 한국 빠른 버튼
+st.markdown("<div class='section-tag'>🇰🇷 한국 주요 종목</div>", unsafe_allow_html=True)
+kr_tickers = [
+    ("삼성전자", "005930.KS"),
+    ("SK하이닉스", "000660.KS"),
+    ("KB금융", "105560.KS"),
+    ("삼성SDS", "018260.KS"),
+    ("대한전선", "001440.KS"),
+    ("RFHIC", "218410.KQ"),
+    ("KODEX 200", "069500.KS"),
+    ("코스닥150", "229200.KS"),
+]
+kr_cols = st.columns(len(kr_tickers))
+kr_name_map = {code: name for name, code in kr_tickers}
+for idx, (label, code) in enumerate(kr_tickers):
+    if kr_cols[idx].button(label, key=f"kr_{code}", use_container_width=True):
+        st.session_state["ticker"] = code
         st.rerun()
 
 symbol = st.session_state["ticker"]
 is_krw = symbol.endswith(".KS") or symbol.endswith(".KQ")
-cur_sym = "₩" if is_krw else "$"
 fmt_p = (lambda x: f"₩{x:,.0f}") if is_krw else (lambda x: f"${x:,.2f}")
+fmt_chg = (lambda x: f"{x:+,.0f}") if is_krw else (lambda x: f"{x:+,.2f}")
 
 with st.spinner(f"{symbol} 및 거시 지표 실시간 불러오는 중..."):
     raw_df, info = fetch_stock_data(symbol)
@@ -286,7 +303,6 @@ wma20, wma20_slope = calc_weekly_20ma(raw_df)
 atr = float(latest["ATR"])
 atr_pct = (atr / cur_price) * 100
 
-# 매수 4조건 체크 (100일선 위=눌림, 아래=패닉)
 pct_b = float(latest["PCT_B"])
 stoch_k = float(latest["STOCH_K"])
 cci = float(latest["CCI"])
@@ -304,17 +320,14 @@ buy_hit = sum(buy_conds)
 sell_conds = [pct_b >= 96, stoch_k >= 88, cci >= 140, rsi >= 75]
 sell_hit = sum(sell_conds)
 
-# 가격 안전장치 4 계산
 entry1 = min(float(latest["BB_LOWER"]), float(latest["LOW20"]))
 entry2 = entry1 * 0.90
 stop_loss = entry2 - 0.5 * atr
 target1 = max(float(latest["HIGH20"]), cur_price * 1.03)
 breakout = float(latest["HIGH20"]) * 1.02
 
-avg_entry = (entry1 + entry2) / 2
 rr_ratio = (target1 - entry1) / max(entry1 - stop_loss, 0.01)
 
-# 거시 방어 평가 및 3초 판단 점수
 macro_warn, macro_rec, vix, dxy, us10y, btc = evaluate_macro(macro)
 score = 50
 score += 12 if above_100 else -12
@@ -353,7 +366,7 @@ else:
 # ---------------------------------------------------------
 # 5. 섹션 1: 3초 판단 & 종목 헤더
 # ---------------------------------------------------------
-stock_name = info.get("shortName") or symbol
+stock_name = kr_name_map.get(symbol) or info.get("shortName") or symbol
 c_left, c_right = st.columns([1.25, 1])
 
 with c_left:
@@ -407,6 +420,7 @@ with c_left:
 with c_right:
     chg_color = "#f87171" if chg < 0 else "#34d399"
     arrow = "▼" if chg < 0 else "▲"
+    vol_str = f"{latest['Volume']/1e6:.2f}M" if latest["Volume"] >= 1e6 else f"{latest['Volume']/1e3:.1f}K"
     st.markdown(f"""
     <div class="card">
         <div style="display:flex; justify-content:space-between; align-items:center;">
@@ -419,7 +433,7 @@ with c_right:
         <div style="margin-top:10px;">
             <span class="price-xl" style="color:#60a5fa;">{fmt_p(cur_price)}</span>
             <span style="color:{chg_color}; font-size:16px; font-weight:700; margin-left:10px;">
-                {arrow} {chg:+.2f} ({chg_pct:+.2f}%)
+                {arrow} {fmt_chg(chg)} ({chg_pct:+.2f}%)
             </span>
         </div>
         <div class="muted" style="margin-top:2px;">전일 종가 {fmt_p(prev_price)}</div>
@@ -427,7 +441,7 @@ with c_right:
             <div class="sub-card"><div class="muted">시가</div><b>{fmt_p(latest['Open'])}</b></div>
             <div class="sub-card"><div class="muted">고가</div><b>{fmt_p(latest['High'])}</b></div>
             <div class="sub-card"><div class="muted">저가</div><b>{fmt_p(latest['Low'])}</b></div>
-            <div class="sub-card"><div class="muted">거래량</div><b>{latest['Volume']/1e6:.2f}M</b></div>
+            <div class="sub-card"><div class="muted">거래량</div><b>{vol_str}</b></div>
         </div>
         <div style="margin-top:14px; font-size:13px; color:#cbd5e1;">
             🎯 <b>어디서 매수하나</b>: 1차 <b style="color:#34d399;">{fmt_p(entry1)}</b> ({(entry1/cur_price-1)*100:+.1f}%) ·
@@ -479,7 +493,6 @@ fig = make_subplots(
     row_heights=[0.74, 0.26],
 )
 
-# 캔들스틱
 fig.add_trace(
     go.Candlestick(
         x=view.index,
@@ -495,7 +508,6 @@ fig.add_trace(
     col=1,
 )
 
-# 볼린저 밴드
 if "볼린저" in overlays:
     fig.add_trace(
         go.Scatter(x=view.index, y=view["BB_UPPER"], line=dict(color="rgba(148,163,184,0.35)", width=1), name="BB 상단"),
@@ -510,20 +522,17 @@ if "볼린저" in overlays:
         row=1, col=1,
     )
 
-# 이동평균선
 if "이동평균" in overlays:
     fig.add_trace(go.Scatter(x=view.index, y=view["MA5"], line=dict(color="#f59e0b", width=1.2), name="MA5"), row=1, col=1)
     fig.add_trace(go.Scatter(x=view.index, y=view["MA20"], line=dict(color="#22d3ee", width=1.4), name="MA20"), row=1, col=1)
     fig.add_trace(go.Scatter(x=view.index, y=view["MA60"], line=dict(color="#a855f7", width=1.5), name="MA60"), row=1, col=1)
     fig.add_trace(go.Scatter(x=view.index, y=view["MA100"], line=dict(color="#cbd5e1", width=1.3, dash="dot"), name="MA100"), row=1, col=1)
 
-# 기준선 (돌파 / 목표 / 지지)
 if "기준선" in overlays and tf == "일봉":
     fig.add_hline(y=breakout, line_dash="dash", line_color="#22d3ee", annotation_text=f"돌파 {fmt_p(breakout)}", row=1, col=1)
     fig.add_hline(y=target1, line_dash="dash", line_color="#f59e0b", annotation_text=f"익절 {fmt_p(target1)}", row=1, col=1)
     fig.add_hline(y=entry1, line_dash="dot", line_color="#10b981", annotation_text=f"지지 {fmt_p(entry1)}", row=1, col=1)
 
-# 패닉 매수 마커
 if "패닉신호" in overlays:
     sig_pts = view[view["PANIC_SIGNAL"]]
     if not sig_pts.empty:
@@ -541,7 +550,6 @@ if "패닉신호" in overlays:
             row=1, col=1,
         )
 
-# RSI 14
 fig.add_trace(
     go.Scatter(x=view.index, y=view["RSI"], line=dict(color="#f59e0b", width=1.5), name="RSI 14"),
     row=2, col=1,
@@ -619,12 +627,14 @@ for col, (label, key) in zip(
     val = macro[key]["price"]
     pct = macro[key]["chg_pct"]
     c_hex = "#ef4444" if pct >= 0 else "#3b82f6"
+    val_txt = f"{val:,.2f}" if not np.isnan(val) else "데이터 대기"
+    pct_txt = f"({pct:+.2f}%)" if not np.isnan(val) else ""
     col.markdown(f"""
     <div class="sub-card">
         <div class="muted">{label}</div>
         <div style="font-size:20px; font-weight:800; color:{c_hex};">
-            {f'{val:,.2f}' if not np.isnan(val) else '-'}
-            <span style="font-size:13px;">({pct:+.2f}%)</span>
+            {val_txt}
+            <span style="font-size:13px;">{pct_txt}</span>
         </div>
     </div>
     """, unsafe_allow_html=True)
