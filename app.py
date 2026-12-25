@@ -696,8 +696,8 @@ with tab_detail:
         </div>
         """, unsafe_allow_html=True)
 
-    # 섹션 1-2: 52주 고점 대비 5단계 분할매수 구간표
-    tier_cards_html = ""
+    # 섹션 1-2: 52주 고점 대비 5단계 분할매수 구간표 (줄바꿈 최소화해 태그 깨짐 방지)
+    tier_parts = []
     for pct_drop, step_name in TIERS:
         t_price = high52 * (1 + pct_drop / 100)
         gap_pct = (t_price / cur_price - 1) * 100
@@ -706,38 +706,32 @@ with tab_detail:
             card_cls = "tier-card tier-reached"
             status_html = "<span class='badge b-green' style='margin:0;'>✅ 도달</span>"
             gap_txt = f"현재가 기준 {gap_pct:+.1f}%"
+            price_col = "#34d399"
         else:
             card_cls = "tier-card"
             status_html = "<span class='badge b-gray' style='margin:0;'>대기</span>"
             gap_txt = f"현재가 대비 {gap_pct:.1f}%"
+            price_col = "#f8fafc"
+        tier_parts.append(
+            f'<div class="{card_cls}">'
+            f'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">'
+            f'<span class="muted" style="font-weight:700;">{step_name} ({pct_drop}%)</span>{status_html}</div>'
+            f'<div style="font-size:19px;font-weight:800;color:{price_col};">{fmt_p(t_price)}</div>'
+            f'<div class="muted" style="font-size:12px;margin-top:4px;">{gap_txt}</div></div>'
+        )
+    tier_cards_html = "".join(tier_parts)
+    tier_badge_cls = "b-green" if reached_cnt > 0 else "b-blue"
+    tier_badge_txt = f"현재 {reached_cnt}단계 구간 진입" if reached_cnt > 0 else "1단계(-15%) 대기 중"
 
-        tier_cards_html += f"""
-        <div class="{card_cls}">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-                <span class="muted" style="font-weight:700;">{step_name} ({pct_drop}%)</span>
-                {status_html}
-            </div>
-            <div style="font-size:19px; font-weight:800; color:{'#34d399' if is_reached else '#f8fafc'};">{fmt_p(t_price)}</div>
-            <div class="muted" style="font-size:12px; margin-top:4px;">{gap_txt}</div>
-        </div>
-        """
-
-    st.markdown(f"""
-    <div class="card">
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
-            <div>
-                <b>🪜 52주 고점 대비 5단계 분할매수 구간</b>
-                <span class="muted" style="margin-left:8px;">52주 종가 고점: <b style="color:#e2e8f0;">{fmt_p(high52)}</b> (현재 {dd52:+.1f}%)</span>
-            </div>
-            <span class="badge {'b-green' if reached_cnt > 0 else 'b-blue'}">
-                {f'현재 {reached_cnt}단계 구간 진입' if reached_cnt > 0 else '1단계(-15%) 대기 중'}
-            </span>
-        </div>
-        <div class="grid-5">
-            {tier_cards_html}
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
+    st.markdown(
+        f'<div class="card">'
+        f'<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">'
+        f'<div><b>🪜 52주 고점 대비 5단계 분할매수 구간</b>'
+        f'<span class="muted" style="margin-left:8px;">52주 종가 고점: <b style="color:#e2e8f0;">{fmt_p(high52)}</b> (현재 {dd52:+.1f}%)</span></div>'
+        f'<span class="badge {tier_badge_cls}">{tier_badge_txt}</span></div>'
+        f'<div class="grid-5">{tier_cards_html}</div></div>',
+        unsafe_allow_html=True,
+    )
 
     # 섹션 2: 인터랙티브 캔들 + RSI 차트
     ctrl1, ctrl2, ctrl3, ctrl4 = st.columns([1.2, 1.2, 2.2, 1.2])
@@ -1066,7 +1060,6 @@ with tab_scanner:
     else:
         scan_df = pd.DataFrame(scan_rows)
 
-        # 스캐너 상단 요약 카드
         total_cnt = len(scan_df)
         tier_in_cnt = int((scan_df["도달단계수"] > 0).sum())
         short_buy_cnt = int((scan_df["단기"] == "🟢 매수").sum())
@@ -1093,7 +1086,6 @@ with tab_scanner:
         </div>
         """, unsafe_allow_html=True)
 
-        # 필터 및 정렬 컨트롤
         f_col1, f_col2 = st.columns([2.2, 1.8])
         with f_col1:
             mkt_filter = st.radio(
